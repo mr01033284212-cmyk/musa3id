@@ -3,7 +3,7 @@
  * وبعد كده التطبيق بيفتح ويشتغل من غير نت خالص.
  */
 
-const CACHE = 'musa3id-v1';
+const CACHE = 'musa3id-v3';
 
 const ASSETS = [
   './',

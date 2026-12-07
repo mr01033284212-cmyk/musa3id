@@ -9,11 +9,17 @@ import {
   updateReminder,
 } from './db.js';
 
+const APP_VERSION = '0.3.0';
+const VOICE_KEY = 'musa3id:voice';
+
 const el = {
   messages: document.getElementById('messages'),
   form: document.getElementById('chat-form'),
   input: document.getElementById('chat-input'),
   send: document.getElementById('send-btn'),
+  mic: document.getElementById('mic-btn'),
+  voiceNote: document.getElementById('voice-note'),
+  voiceToggle: document.getElementById('voice-toggle'),
   reminders: document.getElementById('reminders'),
   count: document.getElementById('count'),
   now: document.getElementById('now'),
@@ -26,6 +32,165 @@ const el = {
 const state = { reminders: [], messages: [] };
 let busy = false;
 let installPrompt = null;
+
+// ---------------------------------------------------------------------------
+// الصوت: الإدخال (SpeechRecognition) والرد (SpeechSynthesis)
+// ---------------------------------------------------------------------------
+
+const RecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+const synth = window.speechSynthesis || null;
+let recognition = null;
+let listening = false;
+let voiceOn = false;
+try {
+  voiceOn = localStorage.getItem(VOICE_KEY) === 'on';
+} catch {
+  voiceOn = false;
+}
+
+function showVoiceNote(text) {
+  if (!el.voiceNote) return;
+  el.voiceNote.textContent = text;
+  el.voiceNote.classList.toggle('hidden', !text);
+}
+
+function setListening(on) {
+  listening = on;
+  if (!el.mic) return;
+  el.mic.classList.toggle('listening', on);
+  el.mic.setAttribute('aria-pressed', String(on));
+  el.mic.setAttribute('aria-label', on ? 'بطّل التسجيل' : 'اتكلم بدل ما تكتب');
+}
+
+function setupVoiceInput() {
+  if (!el.mic) return;
+  if (!RecognitionCtor) {
+    el.mic.classList.add('hidden');
+    showVoiceNote('الإدخال بالصوت مش مدعوم في المتصفح ده. اكتب عادي، أو جرّب Chrome على أندرويد.');
+    return;
+  }
+
+  recognition = new RecognitionCtor();
+  recognition.lang = 'ar-EG';
+  recognition.continuous = false;
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+
+  recognition.onstart = () => {
+    setListening(true);
+    showVoiceNote('بسمعك… اتكلم.');
+  };
+  recognition.onend = () => {
+    setListening(false);
+  };
+  recognition.onerror = (event) => {
+    setListening(false);
+    const reason = event && event.error;
+    const messages = {
+      'not-allowed': 'المتصفح مش مسموح له يستخدم المايك. اسمح له من إعدادات الموقع وبعدين جرّب تاني.',
+      'service-not-allowed': 'المتصفح مش مسموح له يستخدم المايك.',
+      'no-speech': 'مسمعتش حاجة. جرّب تاني واتكلم أقرب للمايك.',
+      'audio-capture': 'مفيش مايك متاح على الجهاز.',
+      network: 'التعرف على الصوت محتاج نت، والنت مش واصل.',
+      aborted: '',
+    };
+    showVoiceNote(messages[reason] ?? 'حصلت مشكلة في الإدخال بالصوت. جرّب تاني.');
+  };
+  recognition.onresult = (event) => {
+    const result = event.results && event.results[0] && event.results[0][0];
+    const transcript = result && result.transcript ? result.transcript.trim() : '';
+    if (!transcript) return;
+    showVoiceNote('سمعت: «' + transcript + '»');
+    el.input.value = transcript;
+    submitText(transcript);
+  };
+
+  el.mic.addEventListener('click', () => {
+    if (listening) {
+      try { recognition.stop(); } catch { /* خلاص واقف */ }
+      return;
+    }
+    showVoiceNote('');
+    try {
+      recognition.start();
+    } catch {
+      setListening(false);
+      showVoiceNote('مش قادر أبدأ التسجيل. جرّب تاني.');
+    }
+  });
+}
+
+const EMOJI_RE = /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu;
+
+function stripEmoji(text) {
+  return String(text || '').replace(EMOJI_RE, '').replace(/\s+/g, ' ').trim();
+}
+
+function pickArabicVoice() {
+  if (!synth || typeof synth.getVoices !== 'function') return null;
+  const voices = synth.getVoices() || [];
+  return voices.find((voice) => /^ar/i.test(voice.lang)) || null;
+}
+
+function speak(text) {
+  if (!voiceOn || !synth || typeof window.SpeechSynthesisUtterance !== 'function') return;
+  const clean = stripEmoji(text);
+  if (!clean) return;
+  try {
+    synth.cancel();
+    const utterance = new window.SpeechSynthesisUtterance(clean);
+    utterance.lang = 'ar-EG';
+    const voice = pickArabicVoice();
+    if (voice) {
+      try {
+        utterance.voice = voice;
+      } catch {
+        /* الصوت ده مش متوافق مع المتصفح، بنكمل بالصوت الافتراضي */
+      }
+    }
+    utterance.rate = 1;
+    utterance.pitch = 1;
+    synth.speak(utterance);
+  } catch {
+    /* لو الصوت فشل، الرسالة نفسها مكتوبة على الشاشة */
+  }
+}
+
+function renderVoiceToggle() {
+  if (!el.voiceToggle) return;
+  el.voiceToggle.textContent = voiceOn ? '🔊' : '🔇';
+  el.voiceToggle.setAttribute('aria-pressed', String(voiceOn));
+  el.voiceToggle.setAttribute('aria-label', voiceOn ? 'اقفل الصوت' : 'شغّل الصوت');
+  el.voiceToggle.setAttribute('title', voiceOn ? 'الصوت شغال' : 'الصوت مقفول');
+  el.voiceToggle.classList.toggle('on', voiceOn);
+}
+
+function setupVoiceOutput() {
+  if (!synth || typeof window.SpeechSynthesisUtterance !== 'function') {
+    if (el.voiceToggle) el.voiceToggle.classList.add('hidden');
+    return;
+  }
+  renderVoiceToggle();
+  el.voiceToggle.addEventListener('click', () => {
+    voiceOn = !voiceOn;
+    try {
+      localStorage.setItem(VOICE_KEY, voiceOn ? 'on' : 'off');
+    } catch {
+      /* التخزين مقفول، بنكمل في الذاكرة بس */
+    }
+    if (!voiceOn) synth.cancel();
+    renderVoiceToggle();
+    toast(voiceOn ? 'الصوت شغال 🔊 هسمعك ردودي.' : 'الصوت مقفول 🔇');
+    if (voiceOn) speak('الصوت شغال. هقولك ردودي بصوت عالي.');
+  });
+  if (typeof synth.addEventListener === 'function') {
+    synth.addEventListener('voiceschanged', () => pickArabicVoice());
+  }
+}
+
+// ---------------------------------------------------------------------------
+// أدوات عامة
+// ---------------------------------------------------------------------------
 
 function toast(text) {
   el.toast.textContent = text;
@@ -42,10 +207,12 @@ function replyFor(parsed) {
   if (parsed.dueAt) {
     const when = `${humanDue(parsed.dueAt)} (${relativeDue(parsed.dueAt)})`;
     const extra = parsed.note ? ` ${parsed.note}` : '';
-    return `تمام، سجلت التذكير: «${parsed.title}» — ${when}.${extra}`;
+    return `✅ تمام، سجلت التذكير: «${parsed.title}» — ${when}.${extra} ⏰`;
   }
-  return `سجلت «${parsed.title}» بس من غير وقت. اكتب الوقت في نفس الرسالة زي: «فكرني بكرة الساعة ٥ ${parsed.title}» وأنا أظبطه.`;
+  return `📝 سجلت «${parsed.title}» بس من غير وقت. اكتب الوقت في نفس الرسالة زي: «فكرني بكرة الساعة ٥ ${parsed.title}» وأنا أظبطه ⏰`;
 }
+
+const GUIDANCE = '🙂 محتاج أعرف أعمل إيه. اكتب زي: «فكرني بكرة الساعة ٥ أشرب مية» أو «ذكرني بعد ١٠ دقايق أتصل بأمي» أو دوس على المايك واتكلم.';
 
 function sortReminders(rows) {
   return rows.slice().sort((a, b) => {
@@ -63,12 +230,16 @@ function timeOfDay(iso) {
   return new Intl.DateTimeFormat('ar-EG', { hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 }
 
+// ---------------------------------------------------------------------------
+// العرض
+// ---------------------------------------------------------------------------
+
 function renderMessages() {
   el.messages.innerHTML = '';
   if (!state.messages.length) {
     const empty = document.createElement('div');
     empty.className = 'empty';
-    empty.textContent = 'لسه مفيش رسائل. اكتب أول تذكير تحت.';
+    empty.textContent = 'لسه مفيش رسائل. اكتب أول تذكير تحت، أو دوس على المايك واتكلم.';
     el.messages.append(empty);
     return;
   }
@@ -211,10 +382,15 @@ async function run(action) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// الإرسال (نفس المسار للكتابة والصوت)
+// ---------------------------------------------------------------------------
+
 async function send(text) {
   const parsed = parseReminder(text);
   await addMessage({ role: 'user', text, createdAt: isoNow() });
 
+  let reply;
   if (parsed.hasTrigger || parsed.dueAt) {
     await addReminder({
       title: parsed.title,
@@ -225,20 +401,17 @@ async function send(text) {
       createdAt: isoNow(),
       doneAt: null,
     });
-    await addMessage({ role: 'assistant', text: replyFor(parsed), createdAt: isoNow() });
+    reply = replyFor(parsed);
   } else {
-    await addMessage({
-      role: 'assistant',
-      text: 'محتاج أعرف أعمل إيه. اكتب زي: «فكرني بكرة الساعة ٥ أشرب مية» أو «ذكرني بعد ١٠ دقايق أتصل بأمي».',
-      createdAt: isoNow(),
-    });
+    reply = GUIDANCE;
   }
+  await addMessage({ role: 'assistant', text: reply, createdAt: isoNow() });
   await refresh();
+  speak(reply);
 }
 
-el.form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const text = el.input.value.trim();
+async function submitText(rawText) {
+  const text = String(rawText == null ? '' : rawText).trim();
   if (!text || busy) return;
   busy = true;
   el.send.disabled = true;
@@ -252,6 +425,11 @@ el.form.addEventListener('submit', async (event) => {
     busy = false;
     el.send.disabled = false;
   }
+}
+
+el.form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitText(el.input.value);
 });
 
 el.examples.addEventListener('click', (event) => {
@@ -260,6 +438,10 @@ el.examples.addEventListener('click', (event) => {
   el.input.value = chip.dataset.text || '';
   el.input.focus();
 });
+
+// ---------------------------------------------------------------------------
+// الشبكة والتثبيت
+// ---------------------------------------------------------------------------
 
 function updateNetwork() {
   const offline = navigator.onLine === false;
@@ -295,6 +477,10 @@ if ('serviceWorker' in navigator) {
     });
   });
 }
+
+setupVoiceInput();
+setupVoiceOutput();
+console.log('مساعدي v' + APP_VERSION);
 
 refresh().catch((error) => toast(error.message || 'مش قادر أقرا البيانات.'));
 setInterval(render, 30000);

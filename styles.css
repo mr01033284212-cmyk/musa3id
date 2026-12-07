@@ -346,3 +346,62 @@ button {
   .messages { max-height: 46vh; }
   .top-actions { width: 100%; justify-content: space-between; }
 }
+
+/* ---------- الصوت (v0.3) ---------- */
+
+.mic {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.mic:hover { border-color: var(--accent); background: var(--accent-soft); }
+
+.mic.listening {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  animation: mic-pulse 1.2s ease-out infinite;
+}
+
+@keyframes mic-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(15, 118, 110, 0.45); }
+  70% { box-shadow: 0 0 0 12px rgba(15, 118, 110, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(15, 118, 110, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mic.listening { animation: none; }
+}
+
+.voice-note {
+  margin: 10px 2px 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.voice-toggle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 18px;
+  line-height: 1;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.voice-toggle.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

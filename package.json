@@ -1,0 +1,11 @@
+{
+  "name": "musa3id-pwa",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "مساعد شخصي بسيط: تذكيرات بالعربي، تطبيق ويب شغال أوفلاين على الموبايل",
+  "scripts": {
+    "test": "node --test",
+    "serve": "node serve.js"
+  }
+}
